@@ -1,0 +1,13 @@
+GemLatch OneClick
+Copyright (C) 2026 Vahid Valadi and contributors
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation, version 3 only. See LICENSE.
+
+GemLatch itself is a separate project by DicSeek
+(https://github.com/DicSeek/gemlatch), also GPL-3.0-only. This app does
+not bundle or redistribute the GemLatch binary: it downloads the
+official release from GitHub and verifies its SHA256 before running it.
+Gemini is a trademark of Google; Tailscale is a trademark of Tailscale
+Inc. This project is not affiliated with Google, Tailscale, or DicSeek.
