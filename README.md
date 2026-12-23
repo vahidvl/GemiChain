@@ -28,6 +28,15 @@ most people.
 
 **GemiChain does all of it for you.**
 
+
+<p align="center">
+  <img src="docs/demo.gif" alt="GemiChain demo" width="420">
+</p>
+
+| Pick a folder | Automatic setup | Connected |
+|---|---|---|
+| ![Start](docs/screen-start.png) | ![Setup](docs/screen-setup.png) | ![Connected](docs/screen-done.png) |
+
 ## How it works
 
 1. **Pick a folder** Gemini may work in.
