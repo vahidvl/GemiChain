@@ -1,0 +1,409 @@
+//! Setup pipeline: verified GemLatch download → Tailscale → hardened
+//! gateway on 127.0.0.1 → Funnel → clipboard URL → Gemini.
+//! Emits `onelatch://stage` {key,state} and `onelatch://toast`
+//! {text,kind} events for the guided UI. The full URL is kept in
+//! memory only — never logged, never written to disk.
+
+use onelatch_core::*;
+use serde::Serialize;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Default)]
+pub struct Inner {
+    pub url: Option<String>,
+    pub folder: Option<String>,
+    gateway: Option<Child>,
+}
+pub type Shared = Arc<Mutex<Inner>>;
+
+#[derive(Serialize, Clone)]
+struct Stage {
+    key: &'static str,
+    state: &'static str, // active | done | error
+}
+
+#[derive(Serialize, Clone)]
+struct Toast {
+    text: String,
+    kind: &'static str, // success | notice | error
+}
+
+fn stage(app: &AppHandle, key: &'static str, state: &'static str) {
+    let _ = app.emit("onelatch://stage", Stage { key, state });
+}
+
+fn toast(app: &AppHandle, text: impl Into<String>, kind: &'static str) {
+    let _ = app.emit("onelatch://toast", Toast { text: text.into(), kind });
+}
+
+fn home() -> PathBuf {
+    std::env::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn run_cmd(args: &[String]) -> (bool, String) {
+    match Command::new(&args[0]).args(&args[1..]).output() {
+        Ok(out) => (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        ),
+        Err(e) => (false, e.to_string()),
+    }
+}
+
+fn tailscale_bin() -> String {
+    // Windows installer does not always add tailscale to PATH.
+    for cand in [
+        r"C:\Program Files\Tailscale\tailscale.exe",
+        r"C:\Program Files (x86)\Tailscale\tailscale.exe",
+        "/usr/bin/tailscale",
+        "/usr/local/bin/tailscale",
+        "/opt/homebrew/bin/tailscale",
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    ] {
+        if Path::new(cand).exists() {
+            return cand.to_string();
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let cand = format!(r"{local}\Programs\Tailscale\tailscale.exe");
+        if Path::new(&cand).exists() {
+            return cand;
+        }
+    }
+    "tailscale".to_string()
+}
+
+fn log_line(dir: &Path, msg: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("gemichain.log")) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+fn tailscale_present() -> bool {
+    Command::new(tailscale_bin())
+        .arg("version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn tailscale_status() -> String {
+    run_cmd(&[tailscale_bin(), "status".into(), "--json".into()]).1
+}
+
+fn tailscale_logged_in() -> bool {
+    let out = tailscale_status();
+    out.contains("\"BackendState\": \"Running\"")
+}
+
+async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(app_dir).map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .user_agent("onelatch")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let release: serde_json::Value = client
+        .get(GEMLATCH_RELEASES_API)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let assets: Vec<(String, String)> = release["assets"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    Some((
+                        x["name"].as_str()?.to_string(),
+                        x["browser_download_url"].as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let names: Vec<String> = assets.iter().map(|a| a.0.clone()).collect();
+    let archive_name = pick_asset(&names, plat)
+        .ok_or("official release archive for this platform not found")?;
+    let sums_name = names
+        .iter()
+        .find(|n| n.contains("SHA256SUMS"))
+        .ok_or("SHA256SUMS.txt not found in release")?
+        .clone();
+    let url_of = |name: &str| {
+        assets
+            .iter()
+            .find(|a| a.0 == name)
+            .map(|a| a.1.clone())
+            .unwrap()
+    };
+    let blob = client
+        .get(url_of(&archive_name))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+    let sums_text = client
+        .get(url_of(&sums_name))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let sums = parse_sha256sums(&sums_text);
+    let expected = sums
+        .get(&archive_name)
+        .ok_or("archive not listed in SHA256SUMS.txt")?;
+    if !verify_sha256(&blob, expected) {
+        return Err("SHA256 verification FAILED — refusing to run an unverified binary".into());
+    }
+    let exe = app_dir.join(plat.binary_name);
+    extract_binary(&blob, &archive_name, plat.binary_name, &exe)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(exe)
+}
+
+fn extract_binary(blob: &[u8], archive: &str, binary: &str, dest: &Path) -> Result<(), String> {
+    if archive.to_lowercase().ends_with(".zip") {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(blob.to_vec()))
+            .map_err(|e| e.to_string())?;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+            if Path::new(entry.name()).file_name().map(|n| n == binary).unwrap_or(false) {
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
+                let tmp = dest.with_extension("new");
+                std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+                if std::fs::rename(&tmp, dest).is_err() && !dest.exists() {
+                    return Err("could not install gateway binary".into());
+                }
+                return Ok(());
+            }
+        }
+    } else {
+        let gz = flate2::read::GzDecoder::new(blob);
+        let mut tar = tar::Archive::new(gz);
+        for entry in tar.entries().map_err(|e| e.to_string())? {
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+            if path.file_name().map(|n| n == binary).unwrap_or(false) {
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
+                let tmp = dest.with_extension("new");
+                std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+                if std::fs::rename(&tmp, dest).is_err() && !dest.exists() {
+                    return Err("could not install gateway binary".into());
+                }
+                return Ok(());
+            }
+        }
+    }
+    Err(format!("{binary} not found inside {archive}"))
+}
+
+pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), String> {
+    let plat = current_platform();
+    let dir = app_dir(&home(), &plat);
+    let runtime = dir.join("runtime");
+    std::fs::create_dir_all(&runtime).map_err(|e| e.to_string())?;
+    {
+        let mut inner = shared.lock().unwrap();
+        inner.folder = Some(folder.clone());
+    }
+
+    // 1 · verified download
+    stage(&app, "download", "active");
+    let exe = download_gemlatch(&dir, &plat).await.map_err(|e| {
+        stage(&app, "download", "error");
+        toast(&app, e.clone(), "error");
+        e
+    })?;
+    stage(&app, "download", "done");
+
+    // 2 · Tailscale (install if we can; sign-in is the user's click)
+    stage(&app, "tailscale", "active");
+    if !tailscale_present() {
+        match &plat.tailscale_install {
+            Some(cmd) => {
+                run_cmd(cmd);
+                if !tailscale_present() {
+                    toast(&app, plat.tailscale_instruction, "error");
+                    return Err(plat.tailscale_instruction.into());
+                }
+            }
+            None => {
+                toast(&app, plat.tailscale_instruction, "error");
+                return Err(plat.tailscale_instruction.into());
+            }
+        }
+    }
+    log_line(&dir, &format!("tailscale bin={} present={} status={}", tailscale_bin(), tailscale_present(), tailscale_status().chars().take(400).collect::<String>()));
+    if !tailscale_logged_in() {
+        // `up` reconnects a stopped client and opens the browser only
+        // when sign-in is actually needed.
+        let _ = Command::new(tailscale_bin()).arg("up").spawn();
+        toast(&app, "Sign in to Tailscale in your browser", "notice");
+        for _ in 0..120 {
+            tokio_sleep(2000).await;
+            if tailscale_logged_in() {
+                break;
+            }
+        }
+        if !tailscale_logged_in() {
+            return Err("Tailscale sign-in did not finish".into());
+        }
+    }
+    stage(&app, "tailscale", "done");
+
+    // 3 · hardened gateway, loopback only
+    stage(&app, "gateway", "active");
+    let allowlist = dir.join("allowlist.toml");
+    std::fs::write(&allowlist, hardened_allowlist(None)).map_err(|e| e.to_string())?;
+    let key_file = dir.join("secret.key"); // persistent: stable link across runs
+    let old_key = runtime.join("secret.key");
+    if !key_file.exists() && old_key.exists() {
+        let _ = std::fs::copy(&old_key, &key_file);
+    }
+    if let Some(mut old) = shared.lock().unwrap().gateway.take() {
+        let _ = old.kill();
+    }
+    let args = gateway_args(&exe, Path::new(&folder), &allowlist, &key_file, DEFAULT_PORT);
+    let mut cmd = Command::new(&args[0]);
+    cmd.args(&args[1..]).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let child = cmd.spawn()
+        .map_err(|e| e.to_string())?;
+    shared.lock().unwrap().gateway = Some(child);
+    stage(&app, "gateway", "done");
+
+    // 4 · Funnel (first time: open the approval page, user clicks Approve)
+    stage(&app, "funnel", "active");
+    let mut fargs = funnel_args(DEFAULT_PORT); fargs[0] = tailscale_bin();
+    let mut fcmd = Command::new(&fargs[0]);
+    fcmd.args(&fargs[1..]).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        fcmd.creation_flags(0x08000000);
+    }
+    let out = match fcmd.spawn() {
+        Ok(mut child) => {
+            for _ in 0..10 {
+                if child.try_wait().ok().flatten().is_some() { break; }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+                "funnel command timed out, polling status".to_string()
+            } else {
+                match child.wait_with_output() {
+                    Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+                    Err(e) => e.to_string(),
+                }
+            }
+        }
+        Err(e) => e.to_string(),
+    };
+    log_line(&dir, &format!("funnel out={}", out.chars().take(500).collect::<String>()));
+    let mut host = parse_funnel_host(&out);
+    if host.is_none() {
+        if let Some(url) = parse_enable_url(&out) {
+            let _ = tauri_plugin_opener::open_url(url, None::<&str>);
+            toast(&app, "Approve Funnel in your browser", "notice");
+        }
+        for _ in 0..60 {
+            tokio_sleep(2000).await;
+            let (_, status) = run_cmd(&[
+                tailscale_bin(), "funnel".into(), "status".into()]);
+            host = parse_funnel_host(&status);
+            if host.is_some() {
+                break;
+            }
+        }
+    }
+    let host = host.ok_or("Funnel did not come up")?;
+    stage(&app, "funnel", "done");
+
+    // 5 · URL to clipboard (masked in UI), Gemini opened for the paste
+    let mut key = String::new();
+    for _ in 0..20 {
+        if let Ok(k) = std::fs::read_to_string(&key_file) {
+            if !k.trim().is_empty() { key = k; break; }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if key.trim().is_empty() {
+        return Err("gateway did not create its key — try Connect again".into());
+    }
+    let key = key
+        .trim()
+        .to_string();
+    let url = build_mcp_url(&host, &key)?;
+    {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        app.clipboard()
+            .write_text(url.clone())
+            .map_err(|e| e.to_string())?;
+    }
+    shared.lock().unwrap().url = Some(url);
+    stage(&app, "gemini", "active");
+    let _ = app.emit("onelatch://pick-browser", ());
+    toast(&app, "✓ Connected — link copied, paste it into Gemini", "success");
+    update_tray_tooltip(&app, &folder);
+    Ok(())
+}
+
+fn update_tray_tooltip(app: &AppHandle, folder: &str) {
+    if let Some(tray) = app.tray_by_id("gemichain-tray") {
+        let name = Path::new(folder)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| folder.to_string());
+        let _ = tray.set_tooltip(Some(format!(
+            "GemiChain — connected · Safe mode\nFolder: {name}")));
+    }
+}
+
+pub fn stop(shared: &Shared) {
+    run_cmd(&[
+        tailscale_bin(), "funnel".into(),
+        "--https=443".into(), "off".into(),
+    ]);
+    let mut inner = shared.lock().unwrap();
+    if let Some(mut child) = inner.gateway.take() {
+        let _ = child.kill();
+    }
+    inner.url = None;
+}
+
+async fn tokio_sleep(ms: u64) {
+    // Avoid a tokio dependency: Tauri runs commands on its async runtime;
+    // a short blocking sleep on a worker is acceptable here because the
+    // polling loops above are the only await points.
+    std::thread::sleep(std::time::Duration::from_millis(ms));
+}
+
+use tauri::Manager as _;

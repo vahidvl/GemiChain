@@ -1,0 +1,203 @@
+//! GemiChain Tauri shell: tray, window, commands.
+//! Setup pipeline lives in `pipeline.rs`; pure logic in onelatch-core.
+
+mod pipeline;
+
+use tauri::{
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager, WindowEvent,
+};
+use tauri_plugin_autostart::ManagerExt as _;
+
+#[tauri::command]
+fn masked_url(state: tauri::State<'_, pipeline::Shared>) -> String {
+    state
+        .lock()
+        .unwrap()
+        .url
+        .as_deref()
+        .map(onelatch_core::mask_url)
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn start_setup(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, pipeline::Shared>,
+    folder: String,
+) -> Result<(), String> {
+    pipeline::run(app, state.inner().clone(), folder).await
+}
+
+#[tauri::command]
+fn copy_again(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, pipeline::Shared>,
+) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let url = state.lock().unwrap().url.clone();
+    match url {
+        Some(url) => app
+            .clipboard()
+            .write_text(url)
+            .map_err(|e| e.to_string()),
+        None => Err("not connected yet".into()),
+    }
+}
+
+#[tauri::command]
+fn open_gemini(browser: String) -> Result<(), String> {
+    let url = onelatch_core::GEMINI_DEVMODE_URL;
+    let candidates: &[&str] = match browser.as_str() {
+        "chrome" => &[r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                      r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"],
+        "edge" => &[r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"],
+        "firefox" => &[r"C:\Program Files\Mozilla Firefox\firefox.exe"],
+        "brave" => &[r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"],
+        _ => &[],
+    };
+    for exe in candidates {
+        if std::path::Path::new(exe).exists() {
+            let mut cmd = std::process::Command::new(exe);
+            if browser == "chrome" {
+                cmd.arg("--profile-picker");
+            }
+            return cmd.arg(url).spawn().map(|_| ()).map_err(|e| e.to_string());
+        }
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_minimize(window: tauri::Window) {
+    let _ = window.minimize();
+}
+
+#[tauri::command]
+fn window_hide(window: tauri::Window) {
+    // Close tucks GemiChain into the tray; Quit lives in the tray menu.
+    let _ = window.hide();
+}
+
+#[tauri::command]
+fn stop_gateway(state: tauri::State<'_, pipeline::Shared>) {
+    pipeline::stop(&state);
+}
+
+pub fn run() {
+    let shared = pipeline::Shared::default();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--tray"]),
+        ))
+        .manage(shared)
+        .invoke_handler(tauri::generate_handler![
+            start_setup,
+            copy_again,
+            masked_url,
+            open_gemini, open_gemini,
+            stop_gateway,
+            window_minimize,
+            window_hide
+        ])
+        .setup(|app| {
+            // ---- system tray: tooltip, menu, click-to-open ----
+            let open = MenuItem::with_id(app, "open", "Open GemiChain", true, None::<&str>)?;
+            let copy = MenuItem::with_id(app, "copy", "Copy private link", true, None::<&str>)?;
+            let gemini = MenuItem::with_id(app, "gemini", "Open Gemini", true, None::<&str>)?;
+            let restart = MenuItem::with_id(app, "restart", "Restart", true, None::<&str>)?;
+            let stop = MenuItem::with_id(app, "stop", "Stop", true, None::<&str>)?;
+            let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
+            let autostart = CheckMenuItem::with_id(
+                app, "autostart", "Run at startup", true, autostart_on, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[
+                &open, &copy, &gemini, &restart, &stop,
+                &PredefinedMenuItem::separator(app)?,
+                &autostart,
+                &PredefinedMenuItem::separator(app)?,
+                &quit,
+            ])?;
+            let handle = app.handle().clone();
+            TrayIconBuilder::with_id("gemichain-tray")
+                .icon(app.default_window_icon().cloned().expect("window icon"))
+                .tooltip("GemiChain — not connected yet")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "open" => show_main(app),
+                    "copy" => {
+                        let state = app.state::<pipeline::Shared>();
+                        let _ = copy_again(app.clone(), state);
+                    }
+                    "gemini" => {
+                        let _ = tauri_plugin_opener::open_url(
+                            onelatch_core::GEMINI_DEVMODE_URL, None::<&str>);
+                    }
+                    "restart" => {
+                        show_main(app);
+                        let _ = app.emit("onelatch://restart", ());
+                    }
+                    "stop" => {
+                        let state = app.state::<pipeline::Shared>();
+                        pipeline::stop(&state);
+                        let _ = app.emit("onelatch://stopped", ());
+                    }
+                    "autostart" => {
+                        let launcher = app.autolaunch();
+                        if launcher.is_enabled().unwrap_or(false) {
+                            let _ = launcher.disable();
+                        } else {
+                            let _ = launcher.enable();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+            let _ = handle;
+
+            // Started from autostart: stay in the tray, no window popup.
+            if std::env::args().any(|a| a == "--tray") {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window tucks GemiChain into the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running GemiChain");
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+use tauri::Emitter as _;

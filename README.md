@@ -1,4 +1,4 @@
-# OneLatch 🔌
+# GemiChain
 
 **One-click setup for GemLatch — unofficial.** Not affiliated with DicSeek or Google.
 
@@ -10,7 +10,7 @@ powerful, but the manual setup — download, verify, tunnel, key, URL — stops
 most people. This app does all of it for you:
 
 1. **Pick a folder** Gemini may work in.
-2. **Click "Set up."** The app downloads the official GemLatch release and
+2. **Click "Connect Gemini."** The app downloads the official GemLatch release and
    verifies its SHA256, installs Tailscale if needed, writes a
    safe-by-default config (no shell, no delegate, secret files blocked),
    starts the gateway on `127.0.0.1` only, and opens a Tailscale Funnel

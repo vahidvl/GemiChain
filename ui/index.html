@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GemiChain</title>
+<style>
+  @font-face{font-family:Nunito;src:url(fonts/Nunito-ExtraBold.ttf);font-weight:200 1000}
+  h1{font-family:Nunito,"Arial Rounded MT Bold",system-ui,sans-serif;font-weight:900}
+  /* Approved design tokens — fixed 480x720 window, all screens same size */
+  :root{
+    --ink:#17263f; --sub:#62748f; --blue:#0b5ce6; --blue-dark:#0849b8; --radius:16px;
+    --green:#22a94e; --card:#fff; --line:#e3e9f2; --tint:#eaf2fe; --bg:#fbfcfe;
+  }
+  *{box-sizing:border-box;margin:0;font-family:-apple-system,"Segoe UI",Roboto,
+    "Helvetica Neue",Arial,sans-serif;-webkit-user-select:none;user-select:none}
+  body{background:linear-gradient(180deg,#ffffff,#fafbfd);color:var(--ink);height:100vh;overflow:hidden}
+  .screen{position:absolute;inset:0;padding:20px 22px;display:flex;flex-direction:column;
+    gap:9px;opacity:0;transform:translateX(24px);pointer-events:none;
+    transition:opacity .38s cubic-bezier(.22,1,.36,1),transform .38s cubic-bezier(.22,1,.36,1)}
+  .screen.on{opacity:1;transform:none;pointer-events:auto}
+  .brand{display:flex;gap:9px;align-items:center}
+  .logo{width:44px;height:44px;border-radius:var(--radius);display:block}
+  h1{font-size:27px;font-weight:750;letter-spacing:-.02em}
+  .subtitle{color:var(--sub);font-size:14.5px;margin-top:2px}
+  .note{background:var(--tint);border-radius:var(--radius);padding:12px 16px;font-size:14px;
+    line-height:1.45;color:#1d4e89}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
+  .card h3{font-size:16px;margin-bottom:10px}
+  .row{display:flex;gap:10px;align-items:center}
+  input[type=text]{flex:1;padding:14px 15px;border:1px solid var(--line);border-radius:10px;
+    font-size:15.5px;color:var(--ink);background:#fbfcfe;outline:none;min-width:0}
+  input[type=text]:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(11,92,230,.15)}
+  .hint{color:var(--sub);font-size:12px;margin-top:8px}
+  button{border:0;cursor:pointer;font:inherit;transition:transform .12s,background .15s,box-shadow .15s}
+  button:active{transform:scale(.985)}
+  .primary{background:linear-gradient(180deg,#1266e8,#0a4fc4);color:#fff;font-size:18px;
+    font-weight:700;border-radius:var(--radius);padding:14px;box-shadow:0 10px 24px rgba(11,92,230,.30)}
+  .primary:hover{background:linear-gradient(180deg,#1a72ff,#0d61f2)}
+  .primary:disabled{opacity:.55;cursor:default}
+  .ghost{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 22px;
+    font-size:15.5px;color:var(--ink)}
+  .ghost:hover{border-color:#c4cfdd;background:#f8fafd}
+  .meta{text-align:center;color:var(--sub);font-size:13.5px}
+  .next{flex:1}
+  .next h4{font-size:15px;margin:-14px -14px 6px;padding:11px 14px;border-bottom:1px solid var(--line);background:#fbfcfe;border-radius:16px 16px 0 0}
+  .step{position:relative;display:flex;gap:12px;align-items:flex-start;padding:6px 10px;border-radius:12px;
+    transition:background .3s}
+  .step.active{background:var(--tint);border:1px solid #c9defc;margin:0 -10px;padding-left:10px;padding-right:10px}
+  .dot{width:24px;height:24px;border-radius:50%;border:2px solid #c4cfdd;flex:none;
+    display:grid;place-items:center;color:#fff;font-size:14px;font-weight:700;position:relative}
+  .step.done .dot{background:var(--green);border-color:var(--green);
+    animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+  .step.active .dot{border-color:var(--blue);border-top-color:transparent;
+    animation:spin .8s linear infinite}
+  @keyframes pop{0%{transform:scale(.4)}100%{transform:scale(1)}}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .step .t{font-size:15.5px;padding-top:3px}
+  .step.pending .t{color:var(--sub)}
+  .step.active .t{font-weight:700}
+  .step .h{font-size:13px;color:var(--sub);margin-top:3px;line-height:1.4}
+  .step.active .h{animation:fadein .4s}
+  @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1}}
+  .bar{height:8px;border-radius:4px;background:#dde5f0;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;border-radius:4px;
+    background:linear-gradient(45deg,#f9ab00 0%,#34a853 22%,#12a5c4 45%,#4285f4 62%,#a142f4 82%,#e8710a 100%);
+    transition:width .6s cubic-bezier(.22,1,.36,1)}
+  .counts{display:flex;justify-content:space-between;color:var(--sub);font-size:13px}
+  .big-check{width:92px;height:92px;border-radius:50%;background:var(--green);color:#fff;
+    font-size:48px;font-weight:700;display:grid;place-items:center;margin:8px auto 0;
+    box-shadow:0 14px 34px rgba(34,169,78,.35)}
+  .screen.on .big-check{animation:pop .5s cubic-bezier(.34,1.56,.64,1)}
+  .center{text-align:center}
+  .lead{color:var(--sub);font-size:15px;line-height:1.5;text-align:center}
+  .status div{display:flex;gap:10px;align-items:center;padding:7px 0;font-size:15px}
+  .sdot{width:10px;height:10px;border-radius:50%;background:var(--green);
+    box-shadow:0 0 0 4px rgba(34,169,78,.15)}
+  .spacer{flex:1}
+  #toast{position:fixed;top:50px;opacity:0;pointer-events:none;left:50%;transform:translate(-50%,-170px);z-index:50;
+    background:#14213d;color:#fff;font-size:14px;padding:13px 22px;border-radius:24px;
+    box-shadow:0 12px 30px rgba(20,33,61,.35);max-width:420px;text-align:center;
+    transition:transform .42s cubic-bezier(.22,1,.36,1)}
+  #toast.show{transform:translate(-50%,0);opacity:1}
+  #ask{position:fixed;inset:0;background:rgba(20,33,61,.35);display:none;
+    place-items:center;z-index:60}
+  #ask.show{display:grid}
+  #ask .box{background:#fff;border-radius:18px;padding:26px;width:360px;text-align:center;
+    animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+  #ask p{color:var(--sub);font-size:14px;line-height:1.5;margin:10px 0 20px}
+  #ask .row button{flex:1;padding:13px;border-radius:12px;font-size:15px;font-weight:600}
+.step:not(:last-child)::before{content:"";position:absolute;left:22px;top:44px;bottom:-6px;border-left:2px dotted #c4cfdd}
+  .card{box-shadow:0 2px 10px rgba(20,33,61,.04)}
+  .note{border:1px solid #d7e6fc}
+.badge{margin-left:auto;background:#e7f6ec;color:#1d8a43;font-size:12px;font-weight:650;
+    padding:5px 10px;border-radius:8px;flex:none}
+  .status{padding:4px 16px}
+  .status div{padding:14px 0}
+  .status div+div{border-top:1px solid var(--line)}
+#titlebar{position:fixed;top:0;left:0;right:0;height:38px;display:flex;
+    justify-content:flex-end;align-items:center;padding:0 10px;z-index:40;
+    background:rgba(255,255,255,.75);backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--line)}
+  .winbtns{display:flex;gap:4px}
+  .winbtns button{width:40px;height:28px;border-radius:8px;background:transparent;
+    color:var(--sub);font-size:13px}
+  .winbtns button:hover{background:#eef2f8;color:var(--ink)}
+  #win-close:hover{background:#e81123;color:#fff}
+  .screen{padding-top:46px}
+#folder,#masked{font-family:"Cascadia Mono",Consolas,"SF Mono",Menlo,monospace;
+    font-size:14.5px;letter-spacing:-.01em;color:#1c2f4d;background:#f7faff;
+    border-color:#d9e4f2}
+  #folder::placeholder{color:#8fa3bd}
+  #folder:focus,#masked:focus{border-color:var(--blue);background:#fff;
+    box-shadow:0 0 0 4px rgba(11,92,230,.14)}
+.next{background:linear-gradient(180deg,#f6f7f9,#f1f3f6);border-color:#e6e9ee}
+  .next h4{background:rgba(255,255,255,.45);border-bottom-color:#e6e9ee;color:#3d4c63}
+.gc1{object-fit:cover;border-radius:14px}
+.gc2{filter:drop-shadow(0 1px 0 rgba(160,180,210,.45)) drop-shadow(0 2px 2px rgba(23,38,63,.10))}
+.gc3{background:linear-gradient(45deg,#f9ab00 0%,#34a853 22%,#12a5c4 45%,#4285f4 62%,#a142f4 82%,#e8710a 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+.gc4{display:flex;gap:12px}
+.gc5{flex:none;margin-top:2px}
+.gc6{line-height:24px}
+.gc7{display:inline-block;width:24px;height:24px;border-radius:12px;background:#0b5ce6;color:#fff;font-size:14px;line-height:24px;text-align:center;vertical-align:top;margin-right:9px}
+.gc8{position:relative;flex:1;height:50px}
+.gc9{position:absolute;left:13px;top:50%;transform:translateY(-50%);pointer-events:none}
+.gc10{padding-left:40px;width:100%;height:50px}
+.gc11{color:#9db0c6}
+.gc12{margin-top:6px}
+.gc13{font-size:16px;padding:16px}
+.gc14{flex:1;padding:14px}
+.gc15{flex:1;padding:14px}
+.gc16{font-size:18px}
+.gc17{font-size:15px;padding:13px}
+.gc18{color:var(--ink)}
+
+/* premium polish */
+body{background:linear-gradient(180deg,#fdfdff,#f4f7fb)}
+.card{border-color:#e2e8f2;box-shadow:0 1px 2px rgba(16,32,64,.04),0 10px 28px -18px rgba(16,32,64,.18);border-radius:18px}
+.note{background:linear-gradient(180deg,#eef5ff,#e7f0fe);border-color:#d3e3fb;box-shadow:inset 0 1px 0 #fff}
+.primary{background:linear-gradient(180deg,#1668e8,#0a4fc4);box-shadow:0 1px 0 rgba(255,255,255,.25) inset,0 12px 26px -10px rgba(11,92,230,.55);letter-spacing:.01em}
+.primary:hover{background:linear-gradient(180deg,#1d73f2,#0d58d6)}
+.ghost{box-shadow:0 1px 2px rgba(16,32,64,.05)}
+.subtitle{letter-spacing:.005em}
+.meta{letter-spacing:.02em}
+.next{box-shadow:inset 0 1px 0 #fff}
+.step .t{letter-spacing:.005em}
+.step.active{background:linear-gradient(180deg,#eef5ff,#e6f0fe);border-color:#c3d9fa;box-shadow:0 8px 20px -14px rgba(11,92,230,.45)}
+.bar{height:10px;border-radius:6px;background:#e3eaf4;box-shadow:inset 0 1px 3px rgba(16,32,64,.12)}
+.bar i{border-radius:6px;box-shadow:0 2px 8px -2px rgba(66,133,244,.6)}
+.counts{font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.big-check{width:84px;height:84px;min-width:84px;flex:none;border-radius:50%;background:linear-gradient(180deg,#2bb657,#1d9e48);box-shadow:0 16px 36px -12px rgba(34,169,78,.55),inset 0 1px 0 rgba(255,255,255,.35)}
+.status{box-shadow:0 1px 2px rgba(16,32,64,.04),0 10px 28px -18px rgba(16,32,64,.18)}
+#titlebar{background:rgba(255,255,255,.82)}
+input[type=text]{box-shadow:inset 0 1px 2px rgba(16,32,64,.04)}
+.badge{letter-spacing:.02em}
+
+/* vertical fit */
+.screen{gap:8px;padding-bottom:14px}
+.note{padding:10px 14px;font-size:13.5px;line-height:1.4}
+.card{padding:12px 14px}
+.primary{padding:12px;font-size:17px}
+.step{padding:5px 10px}
+.step .t{font-size:15px}
+.next h4{padding:9px 14px;margin:-12px -14px 4px}
+.meta{font-size:13px}
+
+/* premium progress */
+.bar{height:6px;border-radius:3px;background:#e8edf5;box-shadow:none}
+.bar i{border-radius:3px;background:linear-gradient(90deg,#4285f4,#9b72f2,#e8710a);box-shadow:none}
+.step:not(:last-child)::before{left:23px;border-left:1.5px solid #dbe4f0}
+.dot{width:22px;height:22px;border-width:1.5px;font-size:12px}
+.step{padding:7px 10px}
+
+#picker{position:fixed;inset:0;background:rgba(20,33,61,.38);display:none;place-items:center;z-index:70;backdrop-filter:blur(3px)}
+#picker.show{display:grid}
+#picker .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+#picker h3{font-size:17px;margin-bottom:6px}
+#picker p{color:var(--sub);font-size:13.5px;line-height:1.5;margin-bottom:16px}
+#picker button{display:block;width:100%;text-align:left;padding:13px 16px;margin-top:8px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:var(--ink)}
+#picker button:hover{border-color:#b9d2f7;background:#f4f8ff}
+</style>
+</head>
+<body>
+<div id="titlebar" data-tauri-drag-region>
+  <span data-tauri-drag-region></span>
+  <div class="winbtns">
+    <button id="win-min" title="Minimize">─</button>
+    <button id="win-close" title="Close to tray">✕</button>
+  </div>
+</div>
+
+<!-- 1 · START -->
+<section class="screen on" id="s-start">
+  <div class="brand">
+    <img class="logo gc1" src="logo.png" alt="GemiChain">
+    <div><h1 class="gc2"><span class="gc3">Gemi</span>Chain</h1>
+      <div class="subtitle">Connect Gemini to a folder on your computer</div></div>
+  </div>
+  <div class="note gc4"><svg class="gc5" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0b5ce6" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg><span>Gemini will work only inside the folder you choose.
+    Nothing else on your computer is touched.</span></div>
+  <div class="card">
+    <h3 class="gc6"><span class="gc7">1</span>Choose your folder</h3>
+    <div class="row">
+      <div class="gc8"><svg class="gc9" width="19" height="19" viewBox="0 0 24 24" fill="#f5b301"><path d="M3 5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z"/></svg><input class="gc10" type="text" id="folder" spellcheck="false" placeholder="C:\Users\You\MyProject"></div>
+      <button class="ghost" id="browse">Browse…</button>
+    </div>
+    <div class="hint">Gemini can read and write files only in this folder. <span class="gc11">ⓘ</span></div>
+  </div>
+  <button class="primary" id="connect">Connect Gemini&nbsp; →</button>
+  <div class="meta">About 2 minutes&nbsp; ·&nbsp; Free&nbsp; ·&nbsp; Safe mode on</div>
+  <div class="card next">
+    <h4>What happens next</h4>
+    <div id="preview"></div>
+  </div>
+</section>
+
+<!-- 2 · SETTING UP -->
+<section class="screen" id="s-setup">
+  <div>
+    <h1>Setting up for you…</h1>
+    <div class="subtitle gc12">Just a moment — we're getting everything ready in the background.</div>
+  </div>
+  <div class="counts"><span id="count">1 of 6 complete</span><span id="pct">17%</span></div>
+  <div class="bar"><i id="barfill"></i></div>
+  <div id="steps"></div>
+  <div class="spacer"></div>
+  <div class="note center">👆&nbsp; You only need to click in the browser.
+    Everything else is automatic.</div>
+</section>
+
+<!-- 3 · CONNECTED -->
+<section class="screen" id="s-done">
+  <div class="spacer"></div>
+  <div class="big-check">✓</div>
+  <h1 class="center">You're connected</h1>
+  <p class="lead">Your private link is already copied. We opened Gemini for
+    you — just paste it there and save.</p>
+  <div class="row">
+    <input type="text" id="masked" readonly>
+    <button class="ghost" id="copy">⧉ Copy again</button>
+  </div>
+  <button class="primary gc13" id="open-gemini">
+    Open Gemini&nbsp; ↗</button>
+  <div class="card status">
+    <div><span class="sdot"></span>Gateway running · Safe mode</div>
+    <div><span class="sdot"></span>Private link online</div>
+    <div>📁&nbsp; Folder:&nbsp;<b id="folder-name"></b></div>
+  </div>
+  <div class="row">
+    <button class="ghost gc14" id="restart">↻&nbsp; Restart</button>
+    <button class="ghost gc15" id="stop">■&nbsp; Stop</button>
+  </div>
+  <div class="meta">🛡&nbsp; Gemini asks your permission before every change.</div>
+  <div class="spacer"></div>
+</section>
+
+<div id="toast"></div>
+<div id="picker"><div class="box">
+<h3>Open Gemini in which browser?</h3>
+<p>Your private link is copied. Pick a browser, then paste it on the page that opens.</p>
+<button data-browser="chrome">Google Chrome</button>
+<button data-browser="edge">Microsoft Edge</button>
+<button data-browser="brave">Brave</button>
+<button data-browser="firefox">Firefox</button>
+<button data-browser="default">Default browser</button>
+</div></div>
+
+
+<!-- one-time startup question -->
+<div id="ask"><div class="box">
+  <h3 class="gc16">Run GemiChain at startup?</h3>
+  <p>It will wait quietly in the tray so Gemini can reach your folder
+     whenever you need it. You can change this anytime in the tray menu.</p>
+  <div class="row">
+    <button class="ghost" id="ask-no">Not now</button>
+    <button class="primary gc17" id="ask-yes">Yes, run at startup</button>
+  </div>
+</div></div>
+
+<script>
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const STEPS = [
+  ["folder","Folder chosen",""],
+  ["download","GemLatch downloaded and verified","Official release, checksum verified"],
+  ["tailscale","Connect Tailscale","We opened your browser — sign in or create a free account, then come back here"],
+  ["gateway","Start safe gateway","Runs locally and securely on this device"],
+  ["funnel","Open your stable private link","A private address that stays the same"],
+  ["gemini","Paste link into Gemini","One paste and you're done"],
+];
+const state = { folder:"done" };
+const $ = id => document.getElementById(id);
+const muted = () => localStorage.getItem("muted") === "1";
+function sound(kind){
+  if (muted()) return;
+  const a = new Audio(`sounds/${kind}.wav`); a.volume = .5; a.play().catch(()=>{});
+}
+let toastTimer;
+function toast(text, kind="notice"){
+  const t = $("toast"); t.textContent = text; t.classList.add("show");
+  sound(kind === "success" ? "success" : kind === "error" ? "error" : "notice");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>t.classList.remove("show"), 3600);
+}
+function show(name){
+  document.querySelectorAll(".screen").forEach(s=>s.classList.remove("on"));
+  $("s-"+name).classList.add("on");
+}
+function renderSteps(){
+  $("steps").innerHTML = STEPS.map(([key,title,hint])=>{
+    const st = state[key] || "pending";
+    return `<div class="step ${st}">
+      <div class="dot">${st==="done"?"✓":""}</div>
+      <div><div class="t">${title}</div><div class="h">${hint}</div></div>
+      ${st==="done"?'<span class="badge">✓ Done</span>':""}</div>`;
+  }).join("");
+  const done = STEPS.filter(([k])=>state[k]==="done").length;
+  $("count").textContent = `${done} of 6 complete`;
+  $("pct").textContent = Math.round(done/6*100) + "%";
+  $("barfill").style.width = (done/6*100) + "%";
+}
+$("preview").innerHTML = ["Download GemLatch","Connect Tailscale (free)","Start safe gateway","Paste link into Gemini"].map(t=>
+  `<div class="step pending"><div class="dot"></div><div class="t gc18">${t}</div></div>`).join("");
+renderSteps();
+
+$("folder").value = localStorage.getItem("folder") || "";
+$("browse").onclick = async () => {
+  const picked = await window.__TAURI__.dialog.open({ directory:true });
+  if (picked) $("folder").value = picked;
+};
+async function connect(){
+  const folder = $("folder").value.trim();
+  if (!folder){ toast("Choose a folder first", "error"); return; }
+  localStorage.setItem("folder", folder);
+  STEPS.forEach(([k])=> state[k] = k==="folder" ? "done" : "pending");
+  renderSteps(); show("setup");
+  try {
+    await invoke("start_setup", { folder });
+    $("masked").value = await invoke("masked_url");
+    $("folder-name").textContent = folder.split(/[\\/]/).filter(Boolean).pop();
+    show("done");
+    maybeAskStartup();
+  } catch(e){ show("start"); toast(String(e), "error"); }
+}
+$("connect").onclick = connect;
+$("restart").onclick = connect;
+$("copy").onclick = async () => { await invoke("copy_again"); toast("✓ Link copied again"); };
+$("open-gemini").onclick = () => $("picker").classList.add("show");
+$("stop").onclick = async () => {
+  await invoke("stop_gateway"); show("start");
+  toast("Stopped — private link is offline");
+};
+listen("onelatch://stage", e => {
+  state[e.payload.key] = e.payload.state === "error" ? "pending" : e.payload.state;
+  renderSteps();
+});
+listen("onelatch://toast", e => toast(e.payload.text, e.payload.kind));
+listen("onelatch://restart", connect);
+listen("onelatch://pick-browser", () => $("picker").classList.add("show"));
+document.querySelectorAll("#picker button").forEach(b => b.onclick = async () => {
+  $("picker").classList.remove("show");
+  try { await invoke("open_gemini", { browser: b.dataset.browser }); }
+  catch(e){ toast(String(e), "error"); }
+});
+listen("onelatch://stopped", () => show("start"));
+
+function maybeAskStartup(){
+  if (localStorage.getItem("startup_asked")) return;   // asked once, ever
+  localStorage.setItem("startup_asked", "1");
+  $("ask").classList.add("show");
+}
+$("ask-no").onclick = () => $("ask").classList.remove("show");
+$("ask-yes").onclick = async () => {
+  $("ask").classList.remove("show");
+  try { await window.__TAURI__.autostart.enable(); toast("✓ Will run at startup"); }
+  catch(e){ toast("Could not enable startup", "error"); }
+};
+$("win-min").onclick=()=>invoke("window_minimize");
+$("win-close").onclick=()=>invoke("window_hide");
+</script>
+</body>
+</html>

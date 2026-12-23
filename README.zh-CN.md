@@ -1,4 +1,4 @@
-# OneLatch 🔌
+# GemiChain 🔌
 
 **GemLatch 一键安装工具 — 非官方项目。** 与 DicSeek 或 Google 无关。
 
@@ -6,7 +6,7 @@
 
 把 Gemini 网页版变成你本地文件夹里的编程助手 —— **三次点击 + 一次登录**完成全部配置。
 
-[GemLatch](https://github.com/DicSeek/gemlatch) 通过 Gemini 开发者模式（Developer Mode，Custom Apps / MCP）让 Gemini 在你的电脑上读写代码。功能很强，但手动配置（下载、校验、隧道、密钥、拼接 URL）劝退了大多数人。OneLatch 把这些全部自动化：
+[GemLatch](https://github.com/DicSeek/gemlatch) 通过 Gemini 开发者模式（Developer Mode，Custom Apps / MCP）让 Gemini 在你的电脑上读写代码。功能很强，但手动配置（下载、校验、隧道、密钥、拼接 URL）劝退了大多数人。GemiChain 把这些全部自动化：
 
 1. **选择文件夹** —— Gemini 可以工作的目录。
 2. **点击「Set up」** —— 自动从官方 Release 下载 GemLatch 并校验 SHA256、按需安装 Tailscale、写入安全默认配置（无 shell、无 delegate、屏蔽密钥文件）、在 `127.0.0.1` 启动网关、开启 Tailscale Funnel 获得稳定的 HTTPS 地址。
