@@ -1,0 +1,3 @@
+src/** linguist-vendored
+tests/** linguist-vendored
+pyproject.toml linguist-vendored
