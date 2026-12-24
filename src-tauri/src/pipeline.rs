@@ -273,17 +273,26 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
     if !tailscale_logged_in() {
         // `up` reconnects a stopped client and opens the browser only
         // when sign-in is actually needed.
-        // Start the Tailscale GUI ourselves: after a restart it may not
-        // be running, and the backend stays in NoState until it is.
-        let bin = tailscale_bin();
-        if let Some(dir) = Path::new(&bin).parent() {
-            let gui = dir.join("tailscale-ipn.exe");
-            if gui.exists() {
-                let _ = Command::new(gui).spawn();
-                std::thread::sleep(std::time::Duration::from_secs(3));
+        // Returning users: `tailscale up` reconnects in the background,
+        // no window. Only if the backend is stuck (NoState after a
+        // restart) do we start the GUI, and first-time users (no account
+        // yet) get the sign-up page opened for them.
+        let _ = Command::new(tailscale_bin()).arg("up").spawn();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        if !tailscale_logged_in() {
+            let status = tailscale_status();
+            if status.contains("NeedsLogin") || status.contains("NoState") {
+                let bin = tailscale_bin();
+                if let Some(dir) = Path::new(&bin).parent() {
+                    let gui = dir.join("tailscale-ipn.exe");
+                    if gui.exists() { let _ = Command::new(gui).spawn(); }
+                }
+                if status.contains("NeedsLogin") {
+                    let _ = tauri_plugin_opener::open_url(
+                        "https://login.tailscale.com/start", None::<&str>);
+                }
             }
         }
-        let _ = Command::new(tailscale_bin()).arg("up").spawn();
         toast(&app, "Sign in to Tailscale in your browser", "notice");
         for _ in 0..120 {
             tokio_sleep(2000).await;

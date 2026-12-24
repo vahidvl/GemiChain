@@ -170,13 +170,13 @@ input[type=text]{box-shadow:inset 0 1px 2px rgba(16,32,64,.04)}
 .dot{width:22px;height:22px;border-width:1.5px;font-size:12px}
 .step{padding:7px 10px}
 
-#picker{position:fixed;inset:0;background:rgba(20,33,61,.38);display:none;place-items:center;z-index:70;backdrop-filter:blur(3px)}
-#picker.show{display:grid}
-#picker .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
-#picker h3{font-size:17px;margin-bottom:6px}
-#picker p{color:var(--sub);font-size:13.5px;line-height:1.5;margin-bottom:16px}
-#picker button{display:block;width:100%;text-align:left;padding:13px 16px;margin-top:8px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:var(--ink)}
-#picker button:hover{border-color:#b9d2f7;background:#f4f8ff}
+#picker,#profiles{position:fixed;inset:0;background:rgba(20,33,61,.38);display:none;place-items:center;z-index:70;backdrop-filter:blur(3px)}
+#picker,#profiles.show{display:grid}
+#picker,#profiles .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+#picker,#profiles h3{font-size:17px;margin-bottom:6px}
+#picker,#profiles p{color:var(--sub);font-size:13.5px;line-height:1.5;margin-bottom:16px}
+#picker,#profiles button{display:block;width:100%;text-align:left;padding:13px 16px;margin-top:8px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:var(--ink)}
+#picker,#profiles button:hover{border-color:#b9d2f7;background:#f4f8ff}
 </style>
 </head>
 <body>
@@ -262,6 +262,11 @@ input[type=text]{box-shadow:inset 0 1px 2px rgba(16,32,64,.04)}
 <button data-browser="brave">Brave</button>
 <button data-browser="firefox">Firefox</button>
 <button data-browser="default">Default browser</button>
+</div></div>
+<div id="profiles"><div class="box">
+<h3>Which Chrome profile?</h3>
+<p>Gemini will open in the profile you pick.</p>
+<div id="profile-list"></div>
 </div></div>
 
 
@@ -356,7 +361,7 @@ listen("onelatch://stage", e => {
 listen("onelatch://toast", e => toast(e.payload.text, e.payload.kind));
 listen("onelatch://restart", connect);
 listen("onelatch://pick-browser", () => $("picker").classList.add("show"));
-document.querySelectorAll("#picker button").forEach(b => b.onclick = async () => {
+document.querySelectorAll("#picker,#profiles button").forEach(b => b.onclick = async () => {
   $("picker").classList.remove("show");
   try { await invoke("open_gemini", { browser: b.dataset.browser }); }
   catch(e){ toast(String(e), "error"); }

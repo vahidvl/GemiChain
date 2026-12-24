@@ -47,7 +47,7 @@ fn copy_again(
 }
 
 #[tauri::command]
-fn open_gemini(browser: String) -> Result<(), String> {
+fn open_gemini(browser: String, profile: Option<String>) -> Result<(), String> {
     let url = onelatch_core::GEMINI_DEVMODE_URL;
     let candidates: &[&str] = match browser.as_str() {
         "chrome" => &[r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -62,12 +62,36 @@ fn open_gemini(browser: String) -> Result<(), String> {
         if std::path::Path::new(exe).exists() {
             let mut cmd = std::process::Command::new(exe);
             if browser == "chrome" {
-                cmd.arg("--profile-picker");
+                match &profile {
+                    Some(dir) if !dir.is_empty() => { cmd.arg(format!("--profile-directory={dir}")); }
+                    _ => { cmd.arg("--profile-picker"); }
+                }
             }
             return cmd.arg(url).spawn().map(|_| ()).map_err(|e| e.to_string());
         }
     }
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn chrome_profiles() -> Vec<(String, String)> {
+    // Read profile names from Chrome's Local State (name only, no data).
+    let mut out = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let path = format!(r"{local}\Google\Chrome\User Data\Local State");
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(cache) = json["profile"]["info_cache"].as_object() {
+                    for (dir, info) in cache {
+                        let name = info["name"].as_str().unwrap_or(dir).to_string();
+                        out.push((dir.clone(), name));
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 #[tauri::command]
@@ -102,7 +126,8 @@ pub fn run() {
             start_setup,
             copy_again,
             masked_url,
-            open_gemini, open_gemini,
+            open_gemini,
+            chrome_profiles,
             stop_gateway,
             window_minimize,
             window_hide
