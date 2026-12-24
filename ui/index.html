@@ -367,6 +367,9 @@ document.querySelectorAll("#picker button,#profiles button").forEach(b => b.oncl
   catch(e){ toast(String(e), "error"); }
 });
 listen("onelatch://stopped", () => show("start"));
+// Preload Chrome profiles in the background so the picker is instant.
+let cachedProfiles = null;
+invoke("chrome_profiles").then(p => cachedProfiles = p).catch(() => {});
 
 function maybeAskStartup(){
   if (localStorage.getItem("startup_asked")) return;   // asked once, ever

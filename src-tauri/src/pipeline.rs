@@ -111,6 +111,19 @@ fn tailscale_logged_in() -> bool {
 
 async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, String> {
     std::fs::create_dir_all(app_dir).map_err(|e| e.to_string())?;
+    // Fast path: a verified gateway checked recently is reused, so
+    // Connect does not re-download GemLatch every time.
+    let exe_cached = app_dir.join(plat.binary_name);
+    let stamp = app_dir.join("gemlatch.checked");
+    if exe_cached.exists() {
+        if let Ok(meta) = std::fs::metadata(&stamp) {
+            if let Ok(age) = meta.modified().and_then(|t| t.elapsed().map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "clock"))) {
+                if age.as_secs() < 6 * 3600 {
+                    return Ok(exe_cached);
+                }
+            }
+        }
+    }
     let client = reqwest::Client::builder()
         .user_agent("onelatch")
         .build()
@@ -184,6 +197,8 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
     }
     let exe = app_dir.join(plat.binary_name);
     extract_binary(&blob, &archive_name, plat.binary_name, &exe)?;
+    let _ = std::fs::write(app_dir.join("gemlatch.checked"),
+        release["tag_name"].as_str().unwrap_or(""));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

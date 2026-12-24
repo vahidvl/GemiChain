@@ -90,6 +90,22 @@ fn chrome_profiles() -> Vec<(String, String)> {
             }
         }
     }
+    if out.len() <= 1 {
+        // Fallback: scan the User Data folder for profile directories.
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let base = format!(r"{local}\Google\Chrome\User Data");
+            if let Ok(entries) = std::fs::read_dir(&base) {
+                for e in entries.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name == "Default" || name.starts_with("Profile ") {
+                        if !out.iter().any(|(d, _)| d == &name) {
+                            out.push((name.clone(), name));
+                        }
+                    }
+                }
+            }
+        }
+    }
     out.sort();
     out
 }
