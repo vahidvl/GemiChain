@@ -83,6 +83,9 @@ fn tailscale_bin() -> String {
 
 fn log_line(dir: &Path, msg: &str) {
     use std::io::Write;
+    // Secret-free by construction, and redacted again here so a key
+    // can never reach disk even if a caller passes raw tool output.
+    let msg = redact_secrets(msg);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("gemichain.log")) {
         let _ = writeln!(f, "{msg}");
     }
@@ -103,8 +106,7 @@ fn tailscale_status() -> String {
 }
 
 fn tailscale_logged_in() -> bool {
-    let out = tailscale_status();
-    out.contains("\"BackendState\": \"Running\"")
+    parse_backend_state(&tailscale_status()).as_deref() == Some("Running")
 }
 
 async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, String> {
@@ -149,6 +151,11 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
             .map(|a| a.1.clone())
             .unwrap()
     };
+    for name in [&archive_name, &sums_name] {
+        if !is_official_download_url(&url_of(name)) {
+            return Err("release asset URL is not an official GemLatch download".into());
+        }
+    }
     let blob = client
         .get(url_of(&archive_name))
         .send()
@@ -165,6 +172,9 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
         .text()
         .await
         .map_err(|e| e.to_string())?;
+    if blob.len() > 200 * 1024 * 1024 {
+        return Err("release archive is implausibly large — refusing it".into());
+    }
     let sums = parse_sha256sums(&sums_text);
     let expected = sums
         .get(&archive_name)
@@ -256,7 +266,10 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
             }
         }
     }
-    log_line(&dir, &format!("tailscale bin={} present={} status={}", tailscale_bin(), tailscale_present(), tailscale_status().chars().take(400).collect::<String>()));
+    log_line(&dir, &format!(
+        "tailscale present={} backend_state={}",
+        tailscale_present(),
+        parse_backend_state(&tailscale_status()).unwrap_or_else(|| "unknown".into())));
     if !tailscale_logged_in() {
         // `up` reconnects a stopped client and opens the browser only
         // when sign-in is actually needed.
@@ -294,8 +307,18 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let child = cmd.spawn()
+    let mut child = cmd.spawn()
         .map_err(|e| e.to_string())?;
+    // A gateway that exits at once (port busy, bad config) must not be
+    // reported as connected with a stale key file.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    if let Ok(Some(status)) = child.try_wait() {
+        stage(&app, "gateway", "error");
+        let msg = format!(
+            "gateway exited immediately ({status}) — is port {DEFAULT_PORT} already in use?");
+        toast(&app, msg.clone(), "error");
+        return Err(msg);
+    }
     shared.lock().unwrap().gateway = Some(child);
     stage(&app, "gateway", "done");
 
@@ -327,7 +350,10 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
         }
         Err(e) => e.to_string(),
     };
-    log_line(&dir, &format!("funnel out={}", out.chars().take(500).collect::<String>()));
+    log_line(&dir, &format!(
+        "funnel host_found={} enable_url_found={}",
+        parse_funnel_host(&out).is_some(),
+        parse_enable_url(&out).is_some()));
     let mut host = parse_funnel_host(&out);
     if host.is_none() {
         if let Some(url) = parse_enable_url(&out) {

@@ -127,17 +127,80 @@ pub fn parse_enable_url(output: &str) -> Option<String> {
 }
 
 /// Full MCP URL. Treat the result as a password: clipboard only.
+/// The host must be a real Tailscale Funnel host (*.ts.net) — anything
+/// else means the funnel output was misparsed and the secret must not
+/// be sent there.
 pub fn build_mcp_url(funnel_host: &str, secret_key: &str) -> Result<String, String> {
     let host = funnel_host
         .trim()
         .strip_prefix("https://")
         .unwrap_or(funnel_host.trim())
-        .trim_end_matches('/');
+        .trim_end_matches('/')
+        .to_lowercase();
     let key = secret_key.trim();
-    if host.is_empty() || key.is_empty() || key.contains('/') || key.contains(' ') {
+    let host_ok = host.ends_with(".ts.net")
+        && host.len() > ".ts.net".len()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && !host.starts_with(['.', '-'])
+        && !host.contains("..");
+    let key_ok = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~'));
+    if !host_ok || !key_ok {
         return Err("invalid funnel host or secret key".into());
     }
     Ok(format!("https://{host}/mcp/{key}"))
+}
+
+/// BackendState from `tailscale status --json`, tolerant of spacing.
+/// (A fixed-string match once read a stopped client as connected.)
+pub fn parse_backend_state(status_json: &str) -> Option<String> {
+    let after_key = status_json.split("\"BackendState\"").nth(1)?;
+    let after_colon = after_key.split_once(':')?.1.trim_start();
+    let value = after_colon.strip_prefix('"')?;
+    let end = value.find('"')?;
+    Some(value[..end].to_string())
+}
+
+/// Only official GemLatch release downloads may be fetched: HTTPS on
+/// GitHub hosts, and the github.com path must be DicSeek/gemlatch.
+/// (SHA256 verification still runs on whatever arrives.)
+pub fn is_official_download_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let (host, path) = match rest.split_once('/') {
+        Some((h, p)) => (h, p),
+        None => (rest, ""),
+    };
+    match host {
+        "github.com" => path.starts_with("DicSeek/gemlatch/releases/download/"),
+        "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true,
+        _ => false,
+    }
+}
+
+/// Defence-in-depth for any log line: mask the key segment of every
+/// /mcp/<key> occurrence so a secret can never reach disk via a log.
+pub fn redact_secrets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find("/mcp/") {
+        let (head, tail) = rest.split_at(idx + "/mcp/".len());
+        out.push_str(head);
+        let key_len = tail
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~')))
+            .unwrap_or(tail.len());
+        if key_len > 0 {
+            out.push_str("••••");
+        }
+        rest = &tail[key_len..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Mask the key segment for display/logging: .../mcp/ab••••yz
@@ -385,6 +448,51 @@ mod tests {
             pick_asset(&["gemlatch-windows.zip".into()],
                        &detect("linux", "x86_64").unwrap()),
             None);
+    }
+
+    #[test]
+    fn backend_state_parsing() {
+        assert_eq!(
+            parse_backend_state(r#"{"Version":"1.x","BackendState": "Running"}"#),
+            Some("Running".into()));
+        assert_eq!(
+            parse_backend_state(r#"{"BackendState":"NoState"}"#),
+            Some("NoState".into()));
+        assert_eq!(parse_backend_state("{}"), None);
+        assert_eq!(parse_backend_state(""), None);
+    }
+
+    #[test]
+    fn official_download_urls_only() {
+        assert!(is_official_download_url(
+            "https://github.com/DicSeek/gemlatch/releases/download/v0.8.0/gemlatch-windows.zip"));
+        assert!(is_official_download_url(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/x"));
+        assert!(!is_official_download_url(
+            "http://github.com/DicSeek/gemlatch/releases/download/v0.8.0/x.zip"));
+        assert!(!is_official_download_url(
+            "https://github.com/evil/gemlatch/releases/download/v0.8.0/x.zip"));
+        assert!(!is_official_download_url("https://example.com/x.zip"));
+        assert!(!is_official_download_url(
+            "https://github.com.evil.com/DicSeek/gemlatch/releases/download/x"));
+    }
+
+    #[test]
+    fn log_redaction_masks_keys() {
+        let line = "funnel https://pc.tail1.ts.net/mcp/abcdef123456 done";
+        let red = redact_secrets(line);
+        assert!(!red.contains("abcdef123456"));
+        assert!(red.contains("/mcp/•••• done"));
+        assert_eq!(redact_secrets("no secrets here"), "no secrets here");
+    }
+
+    #[test]
+    fn mcp_url_rejects_foreign_hosts() {
+        assert!(build_mcp_url("evil.example.com", "abcdef123456").is_err());
+        assert!(build_mcp_url("pc.tail1.ts.net@evil.com", "abcdef123456").is_err());
+        assert!(build_mcp_url("pc.tail1.ts.net:8443", "abcdef123456").is_err());
+        assert!(build_mcp_url("pc.tail1.ts.net", "key with space").is_err());
+        assert!(build_mcp_url("https://pc.tail1.ts.net/", "abcdef123456").is_ok());
     }
 
     #[test]
