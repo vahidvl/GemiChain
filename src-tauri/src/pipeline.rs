@@ -300,7 +300,22 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
                 let bin = tailscale_bin();
                 if let Some(dir) = Path::new(&bin).parent() {
                     let gui = dir.join("tailscale-ipn.exe");
-                    if gui.exists() { let _ = Command::new(gui).spawn(); }
+                    if gui.exists() {
+                        // Start it hidden: returning users should never
+                        // see the Tailscale window on their monitor.
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            let _ = Command::new("powershell")
+                                .args(["-NoProfile", "-Command",
+                                    &format!("Start-Process -WindowStyle Hidden '{}'", gui.display())])
+                                .stdout(Stdio::null()).stderr(Stdio::null())
+                                .creation_flags(0x08000000)
+                                .spawn();
+                        }
+                        #[cfg(not(windows))]
+                        { let _ = Command::new(gui).spawn(); }
+                    }
                 }
                 if status.contains("NeedsLogin") {
                     let _ = tauri_plugin_opener::open_url(

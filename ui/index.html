@@ -172,7 +172,9 @@ input[type=text]{box-shadow:inset 0 1px 2px rgba(16,32,64,.04)}
 
 #picker,#profiles{position:fixed;inset:0;background:rgba(20,33,61,.38);display:none;place-items:center;z-index:70;backdrop-filter:blur(3px)}
 #picker.show,#profiles.show{display:grid}
-#picker .box,#profiles .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+#profile-list{max-height:56vh;overflow-y:auto;padding-right:4px}
+#picker .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+#profiles .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
 #picker h3,#profiles h3{font-size:17px;margin-bottom:6px}
 #picker p,#profiles p{color:var(--sub);font-size:13.5px;line-height:1.5;margin-bottom:16px}
 #picker button,#profiles button{display:block;width:100%;text-align:left;padding:13px 16px;margin-top:8px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:var(--ink)}
@@ -361,10 +363,44 @@ listen("onelatch://stage", e => {
 listen("onelatch://toast", e => toast(e.payload.text, e.payload.kind));
 listen("onelatch://restart", connect);
 listen("onelatch://pick-browser", () => $("picker").classList.add("show"));
-document.querySelectorAll("#picker button,#profiles button").forEach(b => b.onclick = async () => {
+document.querySelectorAll("#picker button").forEach(b => b.onclick = async () => {
   $("picker").classList.remove("show");
-  try { await invoke("open_gemini", { browser: b.dataset.browser }); }
-  catch(e){ toast(String(e), "error"); }
+  try {
+    if (b.dataset.browser === "chrome") {
+      const profiles = cachedProfiles && cachedProfiles.length ? cachedProfiles : await invoke("chrome_profiles");
+      const list = $("profile-list"); list.innerHTML = "";
+      if (!profiles.length) {
+        const btn = document.createElement("button");
+        btn.textContent = "No Chrome profiles found — open Chrome anyway";
+        btn.onclick = async () => { $("profiles").classList.remove("show");
+          await invoke("open_gemini", { browser: "chrome", profile: null }); };
+        list.appendChild(btn);
+      }
+      profiles.forEach(([dir, name, avatar, email]) => {
+        const btn = document.createElement("button");
+        if (avatar) { const img = document.createElement("img"); img.src = avatar;
+          img.style.cssText = "width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:10px";
+          btn.appendChild(img); }
+        const wrap = document.createElement("span");
+        wrap.style.cssText = "display:inline-block;vertical-align:middle";
+        wrap.appendChild(document.createTextNode(name));
+        if (email) { const small = document.createElement("small");
+          small.textContent = email;
+          small.style.cssText = "display:block;font-size:11.5px;font-weight:500;color:#62748f;margin-top:2px";
+          wrap.appendChild(small); }
+        btn.appendChild(wrap);
+        btn.onclick = async () => {
+          $("profiles").classList.remove("show");
+          try { await invoke("open_gemini", { browser: "chrome", profile: dir }); }
+          catch(e){ toast(String(e), "error"); }
+        };
+        list.appendChild(btn);
+      });
+      $("profiles").classList.add("show");
+      return;
+    }
+    await invoke("open_gemini", { browser: b.dataset.browser, profile: null });
+  } catch(e){ toast(String(e), "error"); }
 });
 listen("onelatch://stopped", () => show("start"));
 // Preload Chrome profiles in the background so the picker is instant.

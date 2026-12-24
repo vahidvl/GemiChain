@@ -73,8 +73,22 @@ fn open_gemini(browser: String, profile: Option<String>) -> Result<(), String> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+fn b64(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = c.len();
+        let v = ((c[0] as u32) << 16) | ((*c.get(1).unwrap_or(&0) as u32) << 8) | (*c.get(2).unwrap_or(&0) as u32);
+        out.push(T[(v >> 18) as usize & 63] as char);
+        out.push(T[(v >> 12) as usize & 63] as char);
+        out.push(if n > 1 { T[(v >> 6) as usize & 63] as char } else { '=' });
+        out.push(if n > 2 { T[v as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
 #[tauri::command]
-fn chrome_profiles() -> Vec<(String, String)> {
+fn chrome_profiles() -> Vec<(String, String, String, String)> {
     // Read profile names from Chrome's Local State (name only, no data).
     let mut out = Vec::new();
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
@@ -84,7 +98,23 @@ fn chrome_profiles() -> Vec<(String, String)> {
                 if let Some(cache) = json["profile"]["info_cache"].as_object() {
                     for (dir, info) in cache {
                         let name = info["name"].as_str().unwrap_or(dir).to_string();
-                        out.push((dir.clone(), name));
+                        // Profile thumbnail, if Chrome saved one locally.
+                        let mut avatar = String::new();
+                        let pic = info["gaia_picture_file_name"].as_str().unwrap_or("");
+                        let candidates = [
+                            format!(r"{local}\Google\Chrome\User Data\{dir}\{pic}"),
+                            format!(r"{local}\Google\Chrome\User Data\{dir}\Google Profile Picture.png"),
+                        ];
+                        for cand in candidates {
+                            if let Ok(bytes) = std::fs::read(&cand) {
+                                if bytes.len() < 300_000 {
+                                    avatar = format!("data:image/png;base64,{}", b64(&bytes));
+                                }
+                                break;
+                            }
+                        }
+                        let email = info["user_name"].as_str().unwrap_or("").to_string();
+                        out.push((dir.clone(), name, avatar, email));
                     }
                 }
             }
@@ -98,8 +128,8 @@ fn chrome_profiles() -> Vec<(String, String)> {
                 for e in entries.flatten() {
                     let name = e.file_name().to_string_lossy().to_string();
                     if name == "Default" || name.starts_with("Profile ") {
-                        if !out.iter().any(|(d, _)| d == &name) {
-                            out.push((name.clone(), name));
+                        if !out.iter().any(|(d, _, _, _)| d == &name) {
+                            out.push((name.clone(), name, String::new(), String::new()));
                         }
                     }
                 }
