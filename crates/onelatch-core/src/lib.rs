@@ -81,6 +81,23 @@ pub fn verify_sha256(data: &[u8], expected_hex: &str) -> bool {
         == 0
 }
 
+/// Stamp written next to the cached gateway after a verified download:
+/// release tag on line 1, SHA256 of the extracted binary on line 2.
+/// The 6-hour cache fast path must re-check that hash — a fresh stamp
+/// alone must never make an unverified (replaced/tampered) binary run.
+pub fn cache_stamp(tag: &str, exe_bytes: &[u8]) -> String {
+    format!("{}\n{}\n", tag.trim(), sha256_hex(exe_bytes))
+}
+
+pub fn cache_is_trusted(stamp_text: &str, exe_bytes: &[u8]) -> bool {
+    // Legacy stamps (tag only, no hash) are untrusted on purpose:
+    // they force one verified re-download, then the new stamp applies.
+    match stamp_text.lines().nth(1) {
+        Some(hex) => verify_sha256(exe_bytes, hex),
+        None => false,
+    }
+}
+
 pub fn parse_sha256sums(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for line in text.lines() {
@@ -493,6 +510,17 @@ mod tests {
         assert!(build_mcp_url("pc.tail1.ts.net:8443", "abcdef123456").is_err());
         assert!(build_mcp_url("pc.tail1.ts.net", "key with space").is_err());
         assert!(build_mcp_url("https://pc.tail1.ts.net/", "abcdef123456").is_ok());
+    }
+
+    #[test]
+    fn cache_stamp_requires_matching_binary_hash() {
+        let stamp = cache_stamp("v0.8.1", b"gateway-bytes");
+        assert!(cache_is_trusted(&stamp, b"gateway-bytes"));
+        // Replaced/tampered cached binary must not run unverified.
+        assert!(!cache_is_trusted(&stamp, b"evil-bytes"));
+        // Legacy tag-only stamp forces one verified re-download.
+        assert!(!cache_is_trusted("v0.8.1", b"gateway-bytes"));
+        assert!(!cache_is_trusted("", b"gateway-bytes"));
     }
 
     #[test]

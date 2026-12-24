@@ -118,7 +118,14 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
     if exe_cached.exists() {
         if let Ok(meta) = std::fs::metadata(&stamp) {
             if let Ok(age) = meta.modified().and_then(|t| t.elapsed().map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "clock"))) {
-                if age.as_secs() < 6 * 3600 {
+                // Freshness is not trust: the cached binary must still
+                // match the hash recorded at verified-download time.
+                let trusted = std::fs::read_to_string(&stamp)
+                    .ok()
+                    .zip(std::fs::read(&exe_cached).ok())
+                    .map(|(text, bytes)| cache_is_trusted(&text, &bytes))
+                    .unwrap_or(false);
+                if age.as_secs() < 6 * 3600 && trusted {
                     return Ok(exe_cached);
                 }
             }
@@ -169,24 +176,28 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
             return Err("release asset URL is not an official GemLatch download".into());
         }
     }
-    let blob = client
+    // Size caps are checked from Content-Length before the body is
+    // buffered, so an oversized response cannot exhaust memory first.
+    let archive_resp = client
         .get(url_of(&archive_name))
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
         .map_err(|e| e.to_string())?;
-    let sums_text = client
+    if archive_resp.content_length().map(|n| n > 200 * 1024 * 1024).unwrap_or(false) {
+        return Err("release archive is implausibly large — refusing it".into());
+    }
+    let blob = archive_resp.bytes().await.map_err(|e| e.to_string())?;
+    let sums_resp = client
         .get(url_of(&sums_name))
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .text()
-        .await
         .map_err(|e| e.to_string())?;
-    if blob.len() > 200 * 1024 * 1024 {
-        return Err("release archive is implausibly large — refusing it".into());
+    if sums_resp.content_length().map(|n| n > 1024 * 1024).unwrap_or(false) {
+        return Err("SHA256SUMS.txt is implausibly large — refusing it".into());
+    }
+    let sums_text = sums_resp.text().await.map_err(|e| e.to_string())?;
+    if blob.len() > 200 * 1024 * 1024 || sums_text.len() > 1024 * 1024 {
+        return Err("release download is implausibly large — refusing it".into());
     }
     let sums = parse_sha256sums(&sums_text);
     let expected = sums
@@ -197,8 +208,14 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
     }
     let exe = app_dir.join(plat.binary_name);
     extract_binary(&blob, &archive_name, plat.binary_name, &exe)?;
-    let _ = std::fs::write(app_dir.join("gemlatch.checked"),
-        release["tag_name"].as_str().unwrap_or(""));
+    // Record the extracted binary's hash so the cache fast path can
+    // re-verify it instead of trusting a fresh timestamp alone.
+    if let Ok(exe_bytes) = std::fs::read(&exe) {
+        let _ = std::fs::write(
+            app_dir.join("gemlatch.checked"),
+            cache_stamp(release["tag_name"].as_str().unwrap_or(""), &exe_bytes),
+        );
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
