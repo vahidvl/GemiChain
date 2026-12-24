@@ -318,6 +318,20 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
     if let Some(mut old) = shared.lock().unwrap().gateway.take() {
         let _ = old.kill();
     }
+    // A gateway from an earlier GemiChain run may still hold the port;
+    // stop it so Connect never fails with "port already in use".
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Some(name) = exe.file_name().and_then(|n| n.to_str()) {
+            let _ = Command::new("taskkill")
+                .args(["/IM", name, "/F"])
+                .stdout(Stdio::null()).stderr(Stdio::null())
+                .creation_flags(0x08000000)
+                .status();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+    }
     let args = gateway_args(&exe, Path::new(&folder), &allowlist, &key_file, DEFAULT_PORT);
     let mut cmd = Command::new(&args[0]);
     cmd.args(&args[1..]).stdout(Stdio::null()).stderr(Stdio::null());
