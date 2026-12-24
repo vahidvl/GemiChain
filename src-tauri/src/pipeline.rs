@@ -273,6 +273,16 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
     if !tailscale_logged_in() {
         // `up` reconnects a stopped client and opens the browser only
         // when sign-in is actually needed.
+        // Start the Tailscale GUI ourselves: after a restart it may not
+        // be running, and the backend stays in NoState until it is.
+        let bin = tailscale_bin();
+        if let Some(dir) = Path::new(&bin).parent() {
+            let gui = dir.join("tailscale-ipn.exe");
+            if gui.exists() {
+                let _ = Command::new(gui).spawn();
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        }
         let _ = Command::new(tailscale_bin()).arg("up").spawn();
         toast(&app, "Sign in to Tailscale in your browser", "notice");
         for _ in 0..120 {
