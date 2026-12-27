@@ -5,11 +5,13 @@
 <h1 align="center">GemiChain</h1>
 
 <p align="center">
-  <b>Gemini Web coding in your local folder — set up in three clicks and one sign-in.</b>
+  <b>Antigravity quota gone? Connect Gemini Web to your Windows folder in one click. No terminal, no API key.</b>
+</p>
+<p align="center">Gemini Web coding in your local folder — set up in three clicks and one sign-in.
 </p>
 
 <p align="center">
-  <a href="https://github.com/vahidvl/gemlatch-oneclick/releases"><img src="https://img.shields.io/github/v/release/vahidvl/gemlatch-oneclick?label=release" alt="Release"></a>
+  <a href="https://github.com/vahidvl/GemiChain/releases"><img src="https://img.shields.io/github/v/release/vahidvl/GemiChain?label=release" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0078d4" alt="Platform">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri-orange" alt="Rust + Tauri">
@@ -67,6 +69,10 @@ edit your project. Writes still go through Gemini's native Allow/Deny card.
   *you* choose, straight on the Developer Mode page.
 - **Quiet tray app** — status, restart, stop, run-at-startup, subtle sounds.
   No account, no telemetry.
+- **Doctor built in** — one click checks the whole chain and says in plain language what is wrong.
+- **Read-only mode** — let Gemini look without touching, until you say otherwise.
+- **Key rotation & recent folders** — refresh the private link anytime; your last projects are one click away.
+- **Update notice** — the app tells you when a new release is out.
 - **Small & fast** — a single ~16 MB Rust + Tauri executable.
 
 ## Safety first
@@ -82,8 +88,8 @@ edit your project. Writes still go through Gemini's native Allow/Deny card.
 
 ## Download
 
-Grab `GemiChain-0.1.0.exe` and `SHA256SUMS.txt` from the
-[latest release](https://github.com/vahidvl/gemlatch-oneclick/releases),
+Grab `GemiChain-0.2.1.exe` and `SHA256SUMS-0.2.1.txt` from the
+[latest release](https://github.com/vahidvl/GemiChain/releases),
 verify the checksum, and run it.
 
 > Unsigned build: Windows SmartScreen may warn. Choose
@@ -104,12 +110,9 @@ cargo build --release -p onelatch
 
 ## Roadmap
 
-- **v0.1** — Windows one-click setup, stable link, browser picker *(this release)*
-- **v0.2–0.5** — status dashboard, key rotation, workspace switching,
-  Doctor diagnostics, macOS/Linux builds, auto-update, code signing
-- **Later** — an optional hosted relay for zero-account setup on restricted
-  networks, while the free Tailscale path stays free and fully featured
-
+- **v0.2.1 (current)** — Doctor, key rotation, recent folders, read-only mode, update notice, profile picker, background Tailscale
+- **Next** — macOS/Linux builds, code signing, auto-update install
+- **Later** — optional hosted relay; the free Tailscale path stays free and fully featured
 See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/SECURITY.md](docs/SECURITY.md).
 
 ## License
