@@ -2,7 +2,7 @@
 
 **GemLatch 一键安装工具 — 非官方项目。** 与 DicSeek 或 Google 无关。
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 | [فارسی](README.fa.md)
 
 [▶ 观看 60 秒发布视频](docs/GemiChain-launch.mp4) · [📖 连接指南 PDF（英文）](docs/GemiChain-guide.pdf)
 
