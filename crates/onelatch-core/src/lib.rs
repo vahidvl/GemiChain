@@ -30,11 +30,34 @@ pub const WIZARD_STEPS: [(&str, &str); 6] = [
     ("gemini", "Paste the link into Gemini — done"),
 ];
 
+/// Escape a string for a TOML basic (double-quoted) string. Write
+/// globs will eventually come from user-picked profiles; without this,
+/// a glob containing a quote or newline could break out of the array
+/// and inject its own allowlist keys (e.g. re-enable shell exec) into
+/// the generated config. Escaping keeps every glob inert data.
+fn toml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\u{:04X}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn hardened_allowlist(write_globs: Option<&[&str]>) -> String {
     let globs = write_globs.unwrap_or(&["**"]);
     let globs_toml = globs
         .iter()
-        .map(|g| format!("\"{g}\""))
+        .map(|g| format!("\"{}\"", toml_escape(g)))
         .collect::<Vec<_>>()
         .join(", ");
     format!(
@@ -98,6 +121,21 @@ pub fn cache_is_trusted(stamp_text: &str, exe_bytes: &[u8]) -> bool {
     }
 }
 
+/// Append one streamed chunk under a hard size cap. The download path
+/// streams the body instead of buffering it whole, so a response with
+/// no (or a lying) Content-Length is refused the moment it crosses the
+/// cap — never after it has already exhausted memory. On refusal the
+/// buffer is left untouched.
+pub fn append_capped(buf: &mut Vec<u8>, chunk: &[u8], max: usize) -> Result<(), String> {
+    match buf.len().checked_add(chunk.len()) {
+        Some(total) if total <= max => {
+            buf.extend_from_slice(chunk);
+            Ok(())
+        }
+        _ => Err("download is implausibly large — refusing it".into()),
+    }
+}
+
 pub fn parse_sha256sums(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for line in text.lines() {
@@ -130,6 +168,15 @@ pub fn parse_funnel_host(output: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// Is Funnel actually serving our gateway port? `tailscale funnel
+/// status` prints the https host with "(Funnel on)" and a proxy line
+/// to 127.0.0.1:<port> — it does not reliably print "443", so a
+/// 443-and-port string match read a live link as off (2026-12-28).
+pub fn funnel_is_on(output: &str, port: u16) -> bool {
+    parse_funnel_host(output).is_some()
+        && output.contains(&format!("127.0.0.1:{port}"))
 }
 
 /// First-run Funnel approval link; the app opens it so the user only
@@ -457,6 +504,24 @@ mod tests {
     }
 
     #[test]
+    fn allowlist_globs_cannot_inject_toml_keys() {
+        // A hostile glob must stay inert data inside the array: no new
+        // line, no second allow_shell_exec key, shell stays off.
+        let evil = "x\"]\nallow_shell_exec = true\n#";
+        let a = hardened_allowlist(Some(&[evil, "src\\**"]));
+        assert_eq!(
+            a.lines()
+                .filter(|l| l.trim_start().starts_with("allow_shell_exec"))
+                .count(),
+            1
+        );
+        assert!(a.contains("allow_shell_exec = false"));
+        assert!(a.contains(r#""x\"]\nallow_shell_exec = true\n#""#));
+        // Windows-style backslashes round-trip through TOML escaping.
+        assert!(a.contains(r#""src\\**""#));
+    }
+
+    #[test]
     fn sha256_verify() {
         let hex = sha256_hex(b"onelatch");
         assert!(verify_sha256(b"onelatch", &hex));
@@ -478,6 +543,11 @@ mod tests {
             Some("my-pc.tail1234.ts.net".into())
         );
         assert_eq!(parse_funnel_host("nothing"), None);
+        // Real `tailscale funnel status` shape: no literal 443.
+        let status = "https://my-pc.tail1234.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:3006\n";
+        assert!(funnel_is_on(status, DEFAULT_PORT));
+        assert!(!funnel_is_on("No serve config", DEFAULT_PORT));
+        assert!(!funnel_is_on(status, 9999));
         assert_eq!(
             parse_enable_url("visit https://login.tailscale.com/f/funnel?node=abc to enable"),
             Some("https://login.tailscale.com/f/funnel?node=abc".into())
@@ -618,6 +688,23 @@ mod tests {
             icacls_restrict_args(Path::new("k"), "evil:domain", "vahid"),
             None
         );
+    }
+
+    #[test]
+    fn append_capped_enforces_hard_cap_while_streaming() {
+        let mut buf = Vec::new();
+        // Chunked accumulation up to exactly the cap is fine.
+        assert!(append_capped(&mut buf, b"abcd", 10).is_ok());
+        assert!(append_capped(&mut buf, b"efghij", 10).is_ok());
+        assert_eq!(buf, b"abcdefghij");
+        // One byte past the cap is refused and the buffer is untouched,
+        // so a chunked body without Content-Length cannot grow past it.
+        assert!(append_capped(&mut buf, b"k", 10).is_err());
+        assert_eq!(buf, b"abcdefghij");
+        // A single oversized chunk is refused whole, not truncated.
+        let mut empty = Vec::new();
+        assert!(append_capped(&mut empty, b"01234567890", 10).is_err());
+        assert!(empty.is_empty());
     }
 
     #[test]
