@@ -213,29 +213,29 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
             return Err("release asset URL is not an official GemLatch download".into());
         }
     }
-    // Size caps are checked from Content-Length before the body is
-    // buffered, so an oversized response cannot exhaust memory first.
-    let archive_resp = client
-        .get(url_of(&archive_name))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if archive_resp.content_length().map(|n| n > 200 * 1024 * 1024).unwrap_or(false) {
-        return Err("release archive is implausibly large — refusing it".into());
-    }
-    let blob = archive_resp.bytes().await.map_err(|e| e.to_string())?;
-    let sums_resp = client
-        .get(url_of(&sums_name))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if sums_resp.content_length().map(|n| n > 1024 * 1024).unwrap_or(false) {
-        return Err("SHA256SUMS.txt is implausibly large — refusing it".into());
-    }
-    let sums_text = sums_resp.text().await.map_err(|e| e.to_string())?;
-    if blob.len() > 200 * 1024 * 1024 || sums_text.len() > 1024 * 1024 {
-        return Err("release download is implausibly large — refusing it".into());
-    }
+    // Bodies are streamed under a hard cap (see read_capped): the
+    // Content-Length pre-check alone would let a chunked response
+    // with no header buffer whole before any length check ran.
+    let blob = read_capped(
+        client
+            .get(url_of(&archive_name))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?,
+        200 * 1024 * 1024,
+    )
+    .await?;
+    let sums_bytes = read_capped(
+        client
+            .get(url_of(&sums_name))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?,
+        1024 * 1024,
+    )
+    .await?;
+    let sums_text =
+        String::from_utf8(sums_bytes).map_err(|_| "SHA256SUMS.txt is not valid UTF-8".to_string())?;
     let sums = parse_sha256sums(&sums_text);
     let expected = sums
         .get(&archive_name)
@@ -259,6 +259,21 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
         let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
     }
     Ok(exe)
+}
+
+/// Stream a response body under a hard size cap. Content-Length is
+/// checked up front when present, but the cap is enforced again on
+/// every chunk, so a chunked body (no header) or a lying header is
+/// refused mid-stream instead of being buffered whole first.
+async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+    if resp.content_length().map(|n| n > max as u64).unwrap_or(false) {
+        return Err("download is implausibly large — refusing it".into());
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        append_capped(&mut buf, &chunk, max)?;
+    }
+    Ok(buf)
 }
 
 /// Decompressed gateway binaries are tens of MB; anything far larger
@@ -290,7 +305,13 @@ fn extract_binary(blob: &[u8], archive: &str, binary: &str, dest: &Path) -> Resu
                     return Err("gateway binary inside archive is implausibly large — refusing it".into());
                 }
                 let mut data = Vec::new();
-                entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
+                // Header size can lie; cap the actual read at MAX+1 so
+                // a zip bomb is refused without buffering it whole.
+                entry
+                    .by_ref()
+                    .take(MAX_BINARY_BYTES + 1)
+                    .read_to_end(&mut data)
+                    .map_err(|e| e.to_string())?;
                 if data.len() as u64 > MAX_BINARY_BYTES {
                     return Err("gateway binary inside archive is implausibly large — refusing it".into());
                 }
@@ -308,7 +329,12 @@ fn extract_binary(blob: &[u8], archive: &str, binary: &str, dest: &Path) -> Resu
                     return Err("gateway binary inside archive is implausibly large — refusing it".into());
                 }
                 let mut data = Vec::new();
-                entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
+                // Same hard read cap as the zip path (header can lie).
+                entry
+                    .by_ref()
+                    .take(MAX_BINARY_BYTES + 1)
+                    .read_to_end(&mut data)
+                    .map_err(|e| e.to_string())?;
                 if data.len() as u64 > MAX_BINARY_BYTES {
                     return Err("gateway binary inside archive is implausibly large — refusing it".into());
                 }
@@ -649,7 +675,7 @@ pub fn doctor(shared: &Shared) -> Vec<(String, bool, String)> {
         if running { "Signed in and online".into() }
         else { "Open Tailscale and sign in, then press Connect".into() }));
     let (_, funnel) = run_cmd(&[ts, "funnel".into(), "status".into()]);
-    let funnel_on = funnel.contains("443") && funnel.contains("3006");
+    let funnel_on = funnel_is_on(&funnel, DEFAULT_PORT);
     out.push(("Private link online".into(), funnel_on,
         if funnel_on { "Gemini can reach your folder through the link".into() }
         else { "The link is off — press Connect to turn it on".into() }));
