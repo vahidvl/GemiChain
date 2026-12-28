@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/GemiChain-launch.mp4"><b>▶ Watch the 60-second launch video</b></a>
+  <a href="docs/GemiChain-launch.mp4"><b>▶ Watch the 60-second launch video</b></a> &nbsp;·&nbsp; <a href="docs/GemiChain-guide.pdf"><b>📖 Connection guide (PDF)</b></a>
 </p>
 
 ---
