@@ -4,12 +4,14 @@
 
 [English](README.md) | 简体中文
 
+[▶ 观看 60 秒发布视频](docs/GemiChain-launch.mp4) · [📖 连接指南 PDF（英文）](docs/GemiChain-guide.pdf)
+
 把 Gemini 网页版变成你本地文件夹里的编程助手 —— **三次点击 + 一次登录**完成全部配置。
 
 [GemLatch](https://github.com/DicSeek/gemlatch) 通过 Gemini 开发者模式（Developer Mode，Custom Apps / MCP）让 Gemini 在你的电脑上读写代码。功能很强，但手动配置（下载、校验、隧道、密钥、拼接 URL）劝退了大多数人。GemiChain 把这些全部自动化：
 
 1. **选择文件夹** —— Gemini 可以工作的目录。
-2. **点击「Set up」** —— 自动从官方 Release 下载 GemLatch 并校验 SHA256、按需安装 Tailscale、写入安全默认配置（无 shell、无 delegate、屏蔽密钥文件）、在 `127.0.0.1` 启动网关、开启 Tailscale Funnel 获得稳定的 HTTPS 地址。
+2. **点击「Connect Gemini」** —— 自动从官方 Release 下载 GemLatch 并校验 SHA256、按需安装 Tailscale、写入安全默认配置（无 shell、无 delegate、屏蔽密钥文件）、在 `127.0.0.1` 启动网关、开启 Tailscale Funnel 获得稳定的 HTTPS 地址。
 3. **登录 Tailscale**、首次批准 Funnel，然后把剪贴板里的 URL **粘贴**到 [Gemini 开发者模式](https://gemini.google.com/devmode)，类型选 *Streamable HTTP*。
 
 完成。在 Gemini 对话里 @你的应用，即可让它查看或修改项目；写入操作仍会弹出 Gemini 原生的允许/拒绝确认卡。
