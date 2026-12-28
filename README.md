@@ -21,6 +21,10 @@
   <a href="README.zh-CN.md">中文说明</a>
 </p>
 
+<p align="center">
+  <a href="docs/GemiChain-launch.mp4"><b>▶ Watch the 60-second launch video</b></a>
+</p>
+
 ---
 
 [GemLatch](https://github.com/DicSeek/gemlatch) turns Gemini Web (Developer
