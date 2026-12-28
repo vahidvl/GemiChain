@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.2 — 2026-12-28
+
+- **Doctor fix:** "Private link online" now reads the real `tailscale funnel status` shape; a live link no longer shows as off.
+- Hardening: GemLatch download is streamed with a hard size cap, so a lying Content-Length cannot fill memory.
+- Hardening: allowlist write globs are TOML-escaped, closing a config-injection hole.
+
 ## v0.2.1 — 2026-12-26
 
 - **Doctor:** "Check connection" runs five plain-language checks (gateway downloaded/running, Tailscale connected, private link online, link ready) — never shows your key.
