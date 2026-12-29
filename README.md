@@ -92,9 +92,9 @@ edit your project. Writes still go through Gemini's native Allow/Deny card.
 
 ## Download
 
-Grab `GemiChain-0.2.1.exe` and `SHA256SUMS-0.2.1.txt` from the
+Grab `GemiChain-0.2.2.exe` from the
 [latest release](https://github.com/vahidvl/GemiChain/releases),
-verify the checksum, and run it.
+verify it against the SHA256 in the release notes, and run it.
 
 > Unsigned build: Windows SmartScreen may warn. Choose
 > **More info → Run anyway**.
@@ -114,7 +114,7 @@ cargo build --release -p onelatch
 
 ## Roadmap
 
-- **v0.2.1 (current)** — Doctor, key rotation, recent folders, read-only mode, update notice, profile picker, background Tailscale
+- **v0.2.2 (current)** — Doctor "Private link online" fix, streamed-download size cap, TOML-escaped allowlist globs; on top of v0.2.1's Doctor, key rotation, recent folders, read-only mode, update notice, profile picker, background Tailscale
 - **Next** — macOS/Linux builds, code signing, auto-update install
 - **Later** — optional hosted relay; the free Tailscale path stays free and fully featured
 See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/SECURITY.md](docs/SECURITY.md).
